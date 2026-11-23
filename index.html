@@ -72,7 +72,7 @@
         </div>
         
         <div class="space-y-1">
-          <span class="text-xs text-slate-400 uppercase tracking-wide">Best Frame Choice:</span>
+          <span class="text-xs text-slate-400 uppercase tracking-wide">Recommended Styles:</span>
           <h3 id="bestChoiceTitle" class="text-lg font-bold text-slate-100">--</h3>
         </div>
 
@@ -132,25 +132,25 @@
     }
 
     const FACE_RULES = {
-      "Round": {
-        best: "Rectangular & Angular frames.",
-        why: "Sharp horizontal lines add structure, elongating your face and thinning your cheeks."
+      "Round Face Shape": {
+        desc: "Equal width and length with soft features and smooth, rounded cheekbones.",
+        best: "Angular, Rectangular, Deep Square, & Cat-Eye frames.",
+        why: "Elongates and sharpens facial lines with structured contrast."
       },
-      "Oval": {
-        best: "Any frame shape.",
-        why: "Oval faces feature naturally balanced symmetry. Just ensure frames are slightly wider than the broadest part of your face."
+      "Oval Face Shape": {
+        desc: "Balanced proportions with softly curved jawlines and slightly wider cheekbones.",
+        best: "Square, Rectangular, Geometric, & Bold Wayfarer silhouettes.",
+        why: "Adds structure and definition to naturally balanced facial proportions."
       },
-      "Oblong": {
-        best: "Tall, Oversized, or Decorative frames.",
-        why: "Tall lenses and decorative temples break up vertical face length, balancing longer features."
+      "Heart Face Shape": {
+        desc: "Wider forehead tapering down to high cheekbones and a narrow, pointed chin.",
+        best: "Light-colored metal, Rimless, Oval, & Bottom-heavy frames.",
+        why: "Balances forehead width and complements a narrower chin line."
       },
-      "Heart-Shaped": {
-        best: "Cat-Eye & Bottom-Heavy frames.",
-        why: "Wider top dimensions or low-slung frames balance out a tapering chin line."
-      },
-      "Square & Angular": {
-        best: "Round, Oval, & Aviator frames.",
-        why: "Curved, softer lens profiles soften prominent jawlines and broad foreheads."
+      "Square Face Shape": {
+        desc: "Strong angular jawline, broad forehead, and equal facial proportions.",
+        best: "Round, Oval, Aviator, & Slimline Acetate frames.",
+        why: "Softens strong facial angles with curved, balanced silhouettes."
       }
     };
 
@@ -489,6 +489,7 @@
       }
       mmSubtext.innerText = `Measured Head Width: ${trueWidthMm.toFixed(1)} mm`;
 
+      // Calibrated 4-shape classifier matching faceshape.html
       const p10 = landmarks[10], p152 = landmarks[152];
       const p234 = landmarks[234], p454 = landmarks[454];
       const p58 = landmarks[58], p288 = landmarks[288];
@@ -512,34 +513,37 @@
       const angleRight = getAngleDeg(p356, p288, p152, w, h);
       const jawAngleDeg = (angleLeft + angleRight) / 2;
 
-      const scores = { "Round": 0, "Oval": 0, "Oblong": 0, "Heart-Shaped": 0, "Square & Angular": 0 };
+      const scores = {
+        "Round Face Shape": 0,
+        "Oval Face Shape": 0,
+        "Heart Face Shape": 0,
+        "Square Face Shape": 0
+      };
 
-      if (upperToJawRatio >= 1.25) {
-        scores["Heart-Shaped"] += 4;
-        if (upperToJawRatio >= 1.30) scores["Heart-Shaped"] += 2;
-      }
-      if (aspectRatio >= 1.38) {
-        scores["Oblong"] += 4;
-        scores["Oval"] += 1;
-      } else if (aspectRatio >= 1.25 && aspectRatio < 1.38) {
-        scores["Oval"] += 3;
-        scores["Heart-Shaped"] += 1;
-      } else { 
-        scores["Round"] += 3;
-        scores["Square & Angular"] += 2;
-      }
-      if (jawToCheekRatio >= 0.86 && jawAngleDeg < 125) {
-        scores["Square & Angular"] += 4;
-      } else if (jawAngleDeg >= 125 || jawToCheekRatio <= 0.82) {
-        scores["Round"] += 3;
-        scores["Oval"] += 2;
-        scores["Heart-Shaped"] += 1;
-      }
-      if (aspectRatio < 1.26 && jawAngleDeg >= 122) {
-        scores["Round"] += 3;
+      // 1. Heart Face Shape: narrow lower chin AND tapered mid-jaw
+      if (upperToJawRatio >= 1.27 && jawToCheekRatio <= 0.84) {
+        scores["Heart Face Shape"] += 6;
+        if (upperToJawRatio >= 1.32) scores["Heart Face Shape"] += 3;
       }
 
-      let winningShape = "Oval";
+      // 2. Square Face Shape: genuinely wide jaw corners (>= 0.88) & sharp jaw angle (< 135.5°)
+      if (jawToCheekRatio >= 0.88 && jawAngleDeg < 135.5) {
+        scores["Square Face Shape"] += 7;
+        if (jawToCheekRatio >= 0.90) scores["Square Face Shape"] += 3;
+      }
+
+      // 3. Vertical & Cheek Fullness: Round (short/full <= 1.18) vs Oval (balanced/elongated > 1.18)
+      if (aspectRatio <= 1.18 && jawAngleDeg >= 134 && jawToCheekRatio < 0.88) {
+        scores["Round Face Shape"] += 7;
+        if (aspectRatio <= 1.16) scores["Round Face Shape"] += 2;
+      } else if (aspectRatio > 1.18) {
+        scores["Oval Face Shape"] += 6;
+        if (jawToCheekRatio < 0.88) scores["Oval Face Shape"] += 2;
+      } else {
+        scores["Square Face Shape"] += 4;
+      }
+
+      let winningShape = "Oval Face Shape";
       let maxScore = -1;
       for (const [shape, score] of Object.entries(scores)) {
         if (score > maxScore) {
@@ -548,10 +552,9 @@
         }
       }
 
-      shapeOutput.innerText = winningShape;
-      shapeDesc.innerText = `Facial features match a ${winningShape.toLowerCase()} profile.`;
-
       const rec = FACE_RULES[winningShape];
+      shapeOutput.innerText = winningShape;
+      shapeDesc.innerText = rec.desc;
       bestChoiceTitle.innerText = rec.best;
       whyItWorksText.innerText = rec.why;
 
