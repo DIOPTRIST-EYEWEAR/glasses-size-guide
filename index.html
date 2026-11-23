@@ -203,7 +203,7 @@
 
       const rawFacePixelWidth = Math.hypot((p356.x - p127.x) * w, (p356.y - p127.y) * h);
 
-      // Normalize by longest frame dimension so portrait phones (720x1280) and landscape laptops (1280x720) share the same scale
+      // Normalize by longest frame dimension so portrait phones (720x1280) and landscape PCs (1280x720) share the same scale
       const longFrameDim = Math.max(w, h);
       const rawNormFaceRatio = rawFacePixelWidth / longFrameDim;
 
@@ -225,12 +225,12 @@
       smoothYaw = smoothYaw * (1 - a) + rawYaw * a;
       smoothRoll = smoothRoll * (1 - a) + rawRoll * a;
 
-      // Mobile selfie lenses have narrower FOV than laptop webcams (11.8 vs 9.2 normalized focal constant)
-      const focalConstant = isMobileDevice ? 11.8 : 9.2;
+      // Calibrated focal constants: 9.4 on mobile (prevents overestimating distance) and 9.2 on PC
+      const focalConstant = isMobileDevice ? 9.4 : 9.2;
       const estDistanceCm = Math.round(focalConstant / smoothNormFaceRatio);
       smoothEstDistCm = estDistanceCm;
 
-      // Enforce 40–60 cm physical distance on both phone and laptop
+      // Enforce 40–60 cm physical distance on both phone and PC
       const isTooClose = estDistanceCm < 40;
       const isTooFar = estDistanceCm > 60;
       const isChinUp = smoothPitch > 0.16;
@@ -464,14 +464,17 @@
       canvasCtx.stroke();
       canvasCtx.restore();
 
-      // Cross-check long edge against short edge * 1.5858 so finger pinches on the top border never shrink the card scale
-      const effectiveLongPx = Math.max(cardBox.longSidePx, cardBox.shortSidePx * CARD_ASPECT * 0.96);
+      // Enforce true 1.5858 physical card aspect ratio + backlight glare floor so clipped edges never inflate head width
+      const aspectLockedLongPx = Math.max(cardBox.longSidePx, cardBox.shortSidePx * CARD_ASPECT);
+      const effectiveLongPx = Math.max(aspectLockedLongPx, facePixelWidth * 0.675);
       const scaleFrontal = effectiveLongPx / CARD_LONG_EDGE_MM;
       const rawMm = facePixelWidth / scaleFrontal;
 
-      // Distance-compensated perspective factor keeps head width accurate across 40–60 cm
+      // Device-aware & distance-compensated perspective factor keeps head width accurate across 40–60 cm on both PC and mobile
       const estDist = smoothEstDistCm || 50;
-      const parallaxFactor = Math.max(1.07, Math.min(1.145, 1.132 - (estDist - 46) * 0.0018));
+      const parallaxFactor = isMobileDevice
+        ? Math.max(1.04, Math.min(1.095, 1.095 - (estDist - 40) * 0.0025))
+        : Math.max(1.06, Math.min(1.145, 1.140 - (estDist - 40) * 0.0033));
       const trueWidthMm = rawMm * parallaxFactor;
 
       if (trueWidthMm < 133.0) {
