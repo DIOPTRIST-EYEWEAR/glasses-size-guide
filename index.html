@@ -230,11 +230,11 @@
       const estDistanceCm = Math.round(focalConstant / smoothNormFaceRatio);
       smoothEstDistCm = estDistanceCm;
 
-      // Enforce 40–60 cm physical distance on both phone and PC
+      // Enforce 40–60 cm physical distance & level chin posture (tightened downward pitch prevents jaw foreshortening)
       const isTooClose = estDistanceCm < 40;
       const isTooFar = estDistanceCm > 60;
-      const isChinUp = smoothPitch > 0.16;
-      const isChinDown = smoothPitch < -0.16;
+      const isChinUp = smoothPitch > 0.15;
+      const isChinDown = smoothPitch < -0.10;
       const isTurned = smoothYaw > 0.18;
       const isTilted = smoothRoll > 9.0;
 
@@ -489,7 +489,7 @@
       }
       mmSubtext.innerText = `Measured Head Width: ${trueWidthMm.toFixed(1)} mm`;
 
-      // Calibrated 4-shape classifier matching faceshape.html
+      // Calibrated 4-shape classifier with chin-taper guard for Square vs Oval
       const p10 = landmarks[10], p152 = landmarks[152];
       const p234 = landmarks[234], p454 = landmarks[454];
       const p58 = landmarks[58], p288 = landmarks[288];
@@ -526,21 +526,19 @@
         if (upperToJawRatio >= 1.32) scores["Heart Face Shape"] += 3;
       }
 
-      // 2. Square Face Shape: genuinely wide jaw corners (>= 0.88) & sharp jaw angle (< 135.5°)
-      if (jawToCheekRatio >= 0.88 && jawAngleDeg < 135.5) {
+      // 2. Square Face Shape: wide jaw corners (>= 0.88), sharp jaw angle (< 135°), AND broad flat lower jaw (upperToJawRatio <= 1.25)
+      if (jawToCheekRatio >= 0.88 && jawAngleDeg < 135.0 && upperToJawRatio <= 1.25) {
         scores["Square Face Shape"] += 7;
         if (jawToCheekRatio >= 0.90) scores["Square Face Shape"] += 3;
       }
 
-      // 3. Vertical & Cheek Fullness: Round (short/full <= 1.18) vs Oval (balanced/elongated > 1.18)
+      // 3. Vertical & Cheek Fullness: Round (short/full <= 1.18) vs Oval (balanced/tapered)
       if (aspectRatio <= 1.18 && jawAngleDeg >= 134 && jawToCheekRatio < 0.88) {
         scores["Round Face Shape"] += 7;
         if (aspectRatio <= 1.16) scores["Round Face Shape"] += 2;
-      } else if (aspectRatio > 1.18) {
-        scores["Oval Face Shape"] += 6;
-        if (jawToCheekRatio < 0.88) scores["Oval Face Shape"] += 2;
       } else {
-        scores["Square Face Shape"] += 4;
+        scores["Oval Face Shape"] += 6;
+        if (upperToJawRatio > 1.25 || jawToCheekRatio < 0.88) scores["Oval Face Shape"] += 2;
       }
 
       let winningShape = "Oval Face Shape";
