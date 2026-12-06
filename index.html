@@ -11,12 +11,79 @@
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col justify-center items-center p-4 font-sans">
 
-  <div class="max-w-xl w-full bg-slate-900 rounded-3xl p-6 shadow-2xl border border-slate-800 space-y-4">
+  <!-- Consent & Preparation Screen -->
+  <div id="consentScreen" class="max-w-xl w-full bg-slate-900 rounded-3xl p-6 md:p-8 shadow-2xl border border-slate-800 space-y-6">
+    <div class="text-center space-y-2">
+      <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-sky-500/10 border border-sky-500/30 text-2xl mb-1">
+        👓
+      </div>
+      <h1 class="text-2xl font-bold text-white">Virtual Glasses Size & Face Shape Scanner</h1>
+      <p class="text-slate-400 text-sm">Before starting your camera, please review how your photo is processed and prepare for an accurate scan.</p>
+    </div>
+
+    <!-- Preparation Checklist -->
+    <div class="bg-slate-950 p-5 rounded-2xl border border-slate-800 space-y-3.5">
+      <div class="text-xs font-bold uppercase tracking-wider text-amber-400">Quick Preparation Checklist</div>
+      
+      <div class="flex items-start space-x-3">
+        <span class="text-lg leading-none mt-0.5">💇‍♀️</span>
+        <div>
+          <h3 class="text-sm font-semibold text-slate-100">Tie up loose hair</h3>
+          <p class="text-xs text-slate-400">Pull hair back away from your forehead, temples, and jawline so facial landmarks can be detected cleanly.</p>
+        </div>
+      </div>
+
+      <div class="flex items-start space-x-3">
+        <span class="text-lg leading-none mt-0.5">🕶️</span>
+        <div>
+          <h3 class="text-sm font-semibold text-slate-100">Take any glasses off</h3>
+          <p class="text-xs text-slate-400">Remove eyewear so frames and lens glare do not obstruct your cheekbones or brow line.</p>
+        </div>
+      </div>
+
+      <div class="flex items-start space-x-3">
+        <span class="text-lg leading-none mt-0.5">💳</span>
+        <div>
+          <h3 class="text-sm font-semibold text-slate-100">Hold any standard card flat on your forehead</h3>
+          <p class="text-xs text-slate-400">Place a bank, ID, or loyalty card horizontally above your eyebrows without covering its left or right edges.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Privacy & Camera Consent -->
+    <div class="bg-slate-950/70 p-4 rounded-2xl border border-slate-800/80 space-y-3">
+      <div class="flex items-start space-x-2.5 text-xs text-slate-300 leading-relaxed">
+        <span class="text-emerald-400 text-sm mt-0.5">🔒</span>
+        <p><strong class="text-slate-100">100% On-Device Privacy:</strong> Your camera feed is processed locally in your browser. No photos, video, or biometric measurements are uploaded or stored on any server.</p>
+      </div>
+
+      <label class="flex items-start space-x-3 pt-1 cursor-pointer select-none">
+        <input id="consentCheckbox" type="checkbox" class="mt-1 w-4 h-4 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500 cursor-pointer" />
+        <span class="text-xs text-slate-200 leading-snug">
+          I consent to temporarily accessing my device camera for local size and face shape analysis, and I am ready with my hair tied back, glasses removed, and a card ready.
+        </span>
+      </label>
+    </div>
+
+    <button id="startScannerBtn" type="button" disabled class="w-full py-3.5 bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed font-extrabold text-base rounded-2xl shadow-lg transition-all duration-200">
+      Accept & Start Camera
+    </button>
+  </div>
+
+  <!-- Main Scanner App (Hidden until user consents) -->
+  <div id="scannerApp" class="hidden max-w-xl w-full bg-slate-900 rounded-3xl p-6 shadow-2xl border border-slate-800 space-y-4">
     
     <!-- Header -->
     <div class="text-center space-y-1">
       <h1 class="text-2xl font-bold text-white">Find Your Glasses Size</h1>
-      <p class="text-slate-400 text-sm">Hold any standard card flat on your forehead (40–60 cm away)</p>
+      <p class="text-slate-400 text-sm">Tie hair back, remove glasses, & hold a card flat on your forehead (40–60 cm away)</p>
+    </div>
+
+    <!-- Compact Preparation Reminder Strip -->
+    <div class="grid grid-cols-3 gap-2 text-center text-[11px] text-slate-300 bg-slate-950/80 p-2.5 rounded-2xl border border-slate-800">
+      <div>💇‍♀️ Tie hair back</div>
+      <div>🕶️ Glasses off</div>
+      <div>💳 Card flat on forehead</div>
     </div>
 
     <!-- Live Guardrail Pills (Distance + Head Angle) -->
@@ -43,7 +110,7 @@
     <!-- Capture Action Button -->
     <div class="flex justify-center">
       <button id="captureBtn" type="button" disabled class="w-full py-3.5 bg-slate-700 text-slate-400 cursor-not-allowed font-extrabold text-base rounded-2xl shadow-lg transition-all duration-200 flex items-center justify-center space-x-2">
-        <span>📸 Align Distance & Head Angle First</span>
+        <span>🔒 Align Distance & Head Angle First</span>
       </button>
     </div>
 
@@ -87,6 +154,11 @@
   </div>
 
   <script>
+    const consentScreen = document.getElementById('consentScreen');
+    const consentCheckbox = document.getElementById('consentCheckbox');
+    const startScannerBtn = document.getElementById('startScannerBtn');
+    const scannerApp = document.getElementById('scannerApp');
+
     const videoElement = document.getElementById('webcam');
     const canvasElement = document.getElementById('output_canvas');
     const canvasCtx = canvasElement.getContext('2d');
@@ -116,20 +188,40 @@
     let currentLandmarks = null;
     let cvReady = false;
     let canCaptureNow = false;
+    let cameraStarted = false;
 
-    // Smoothed posture & hands-free countdown state
+    // Smoothed posture state
     let smoothNormFaceRatio = null;
     let smoothEstDistCm = null;
     let smoothPitch = 0;
     let smoothYaw = 0;
     let smoothRoll = 0;
     let smoothFacePixelW = null;
-    let steadySince = null;
-    const AUTO_CAPTURE_MS = 4000;
 
     function onOpenCvReady() {
       cvReady = true;
     }
+
+    // Consent gating before initializing camera
+    consentCheckbox.addEventListener('change', () => {
+      if (consentCheckbox.checked) {
+        startScannerBtn.disabled = false;
+        startScannerBtn.className = "w-full py-3.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-base rounded-2xl shadow-lg transition-all duration-200 cursor-pointer";
+      } else {
+        startScannerBtn.disabled = true;
+        startScannerBtn.className = "w-full py-3.5 bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed font-extrabold text-base rounded-2xl shadow-lg transition-all duration-200";
+      }
+    });
+
+    startScannerBtn.addEventListener('click', () => {
+      if (!consentCheckbox.checked) return;
+      consentScreen.classList.add('hidden');
+      scannerApp.classList.remove('hidden');
+      if (!cameraStarted) {
+        cameraStarted = true;
+        camera.start();
+      }
+    });
 
     const FACE_RULES = {
       "Round Face Shape": {
@@ -155,8 +247,7 @@
     };
 
     function triggerCapture() {
-      if (isCaptured || !currentLandmarks) return;
-      steadySince = null;
+      if (isCaptured || !currentLandmarks || !canCaptureNow) return;
       try {
         const success = runRotatedCardAnalysis();
         if (success) {
@@ -173,11 +264,10 @@
 
     captureBtn.addEventListener('click', () => {
       if (!isCaptured) {
-        if (!currentLandmarks) return;
+        if (!currentLandmarks || !canCaptureNow) return;
         triggerCapture();
       } else {
         isCaptured = false;
-        steadySince = null;
         resultsContainer.classList.add('hidden');
       }
     });
@@ -605,26 +695,16 @@
 
         if (posture.isValid && cvReady) {
           canCaptureNow = true;
-          if (!steadySince) steadySince = performance.now();
-          const elapsed = performance.now() - steadySince;
-          const remaining = Math.max(0, Math.ceil((AUTO_CAPTURE_MS - elapsed) / 1000));
 
           statusPill.className = "bg-emerald-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
-          statusIcon.innerText = "⏱️";
-          statusText.innerText = remaining > 0 ? `Hold steady... Auto-capturing in ${remaining}s` : "Capturing...";
+          statusIcon.innerText = "✅";
+          statusText.innerText = "Aligned! Hold card flat & click Capture";
 
           captureBtn.disabled = false;
-          captureBtn.innerHTML = `<span>📸 Capture Now (${remaining}s)</span>`;
+          captureBtn.innerHTML = "<span>📸 Capture Photo</span>";
           captureBtn.className = "w-full py-3.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-base rounded-2xl shadow-lg transition-all duration-200 flex items-center justify-center space-x-2 cursor-pointer";
-
-          if (elapsed >= AUTO_CAPTURE_MS) {
-            canvasCtx.restore();
-            triggerCapture();
-            return;
-          }
         } else {
           canCaptureNow = false;
-          steadySince = null;
 
           if (posture.isTooClose) {
             statusPill.className = "bg-rose-500 text-white font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
@@ -663,8 +743,8 @@
       } else {
         currentLandmarks = null;
         canCaptureNow = false;
-        steadySince = null;
         captureBtn.disabled = true;
+        captureBtn.innerHTML = "<span>🔒 Center your face in camera</span>";
         statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
         statusIcon.innerText = "⚠️";
         statusText.innerText = "Center your face in camera";
@@ -691,8 +771,6 @@
       width: 1280,
       height: 720
     });
-
-    camera.start();
   </script>
 </body>
 </html>
