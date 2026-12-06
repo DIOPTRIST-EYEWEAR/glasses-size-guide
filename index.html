@@ -7,7 +7,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
-  <script async src="https://docs.opencv.org/4.9.0/opencv.js" onload="onOpenCvReady()"></script>
+  <script async src="https://docs.opencv.org/4.9.0/opencv.js"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col justify-center items-center p-4 font-sans">
 
@@ -186,8 +186,6 @@
 
     let isCaptured = false;
     let currentLandmarks = null;
-    let cvReady = false;
-    let canCaptureNow = false;
     let cameraStarted = false;
 
     // Smoothed posture state
@@ -198,8 +196,8 @@
     let smoothRoll = 0;
     let smoothFacePixelW = null;
 
-    function onOpenCvReady() {
-      cvReady = true;
+    function isOpenCvReady() {
+      return typeof cv !== 'undefined' && typeof cv.Mat === 'function';
     }
 
     // Consent gating before initializing camera
@@ -247,7 +245,7 @@
     };
 
     function triggerCapture() {
-      if (isCaptured || !currentLandmarks || !canCaptureNow) return;
+      if (isCaptured || !currentLandmarks) return;
       try {
         const success = runRotatedCardAnalysis();
         if (success) {
@@ -264,7 +262,7 @@
 
     captureBtn.addEventListener('click', () => {
       if (!isCaptured) {
-        if (!currentLandmarks || !canCaptureNow) return;
+        if (!currentLandmarks) return;
         triggerCapture();
       } else {
         isCaptured = false;
@@ -320,7 +318,7 @@
       const estDistanceCm = Math.round(focalConstant / smoothNormFaceRatio);
       smoothEstDistCm = estDistanceCm;
 
-      // Enforce 40–60 cm physical distance & level chin posture (tightened downward pitch prevents jaw foreshortening)
+      // Enforce 40–60 cm physical distance & level chin posture
       const isTooClose = estDistanceCm < 40;
       const isTooFar = estDistanceCm > 60;
       const isChinUp = smoothPitch > 0.15;
@@ -369,91 +367,95 @@
       let bestBox = null;
       let bestScore = -1;
 
-      if (cvReady && typeof cv !== 'undefined') {
-        const src = cv.imread(fullCanvas);
-        const roi = src.roi(new cv.Rect(roiX1, roiY1, roiW, roiH));
-        const gray = new cv.Mat();
-        const enhanced = new cv.Mat();
-        const blurred = new cv.Mat();
+      if (isOpenCvReady()) {
+        try {
+          const src = cv.imread(fullCanvas);
+          const roi = src.roi(new cv.Rect(roiX1, roiY1, roiW, roiH));
+          const gray = new cv.Mat();
+          const enhanced = new cv.Mat();
+          const blurred = new cv.Mat();
 
-        cv.cvtColor(roi, gray, cv.COLOR_RGBA2GRAY);
-        const clahe = new cv.CLAHE(3.0, new cv.Size(8, 8));
-        clahe.apply(gray, enhanced);
-        clahe.delete();
+          cv.cvtColor(roi, gray, cv.COLOR_RGBA2GRAY);
+          const clahe = new cv.CLAHE(3.0, new cv.Size(8, 8));
+          clahe.apply(gray, enhanced);
+          clahe.delete();
 
-        cv.GaussianBlur(enhanced, blurred, new cv.Size(5, 5), 0);
-        const closeKernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(7, 7));
+          cv.GaussianBlur(enhanced, blurred, new cv.Size(5, 5), 0);
+          const closeKernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(7, 7));
 
-        const scanContours = (binaryMat) => {
-          const contours = new cv.MatVector();
-          const hierarchy = new cv.Mat();
-          cv.findContours(binaryMat, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+          const scanContours = (binaryMat) => {
+            const contours = new cv.MatVector();
+            const hierarchy = new cv.Mat();
+            cv.findContours(binaryMat, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
 
-          for (let i = 0; i < contours.size(); i++) {
-            const cnt = contours.get(i);
-            const rotRect = cv.minAreaRect(cnt);
-            const rw = rotRect.size.width;
-            const rh = rotRect.size.height;
-            const longSide = Math.max(rw, rh);
-            const shortSide = Math.min(rw, rh);
+            for (let i = 0; i < contours.size(); i++) {
+              const cnt = contours.get(i);
+              const rotRect = cv.minAreaRect(cnt);
+              const rw = rotRect.size.width;
+              const rh = rotRect.size.height;
+              const longSide = Math.max(rw, rh);
+              const shortSide = Math.min(rw, rh);
 
-            if (shortSide <= 12) { cnt.delete(); continue; }
-            if (longSide < faceW * 0.45 || longSide > faceW * 0.78) { cnt.delete(); continue; }
-            if (shortSide < faceW * 0.25 || shortSide > faceW * 0.52) { cnt.delete(); continue; }
+              if (shortSide <= 12) { cnt.delete(); continue; }
+              if (longSide < faceW * 0.45 || longSide > faceW * 0.78) { cnt.delete(); continue; }
+              if (shortSide < faceW * 0.25 || shortSide > faceW * 0.52) { cnt.delete(); continue; }
 
-            const aspect = longSide / shortSide;
-            if (aspect < 1.25 || aspect > 1.95) { cnt.delete(); continue; }
+              const aspect = longSide / shortSide;
+              if (aspect < 1.25 || aspect > 1.95) { cnt.delete(); continue; }
 
-            const arcLen = cv.arcLength(cnt, true);
-            const boxPerim = 2 * (rw + rh);
-            const edgeSupport = Math.min(1.5, arcLen / (boxPerim || 1));
-            if (edgeSupport < 0.42) { cnt.delete(); continue; }
+              const arcLen = cv.arcLength(cnt, true);
+              const boxPerim = 2 * (rw + rh);
+              const edgeSupport = Math.min(1.5, arcLen / (boxPerim || 1));
+              if (edgeSupport < 0.42) { cnt.delete(); continue; }
 
-            const aspectAccuracy = 1 - Math.min(1, Math.abs(aspect - CARD_ASPECT) / 0.45);
-            const centerOffsetPenalty = Math.abs(rotRect.center.x - roiW / 2) * 0.25;
-            const score = (aspectAccuracy * 220) + (edgeSupport * 90) + (longSide * 0.4) - centerOffsetPenalty;
+              const aspectAccuracy = 1 - Math.min(1, Math.abs(aspect - CARD_ASPECT) / 0.45);
+              const centerOffsetPenalty = Math.abs(rotRect.center.x - roiW / 2) * 0.25;
+              const score = (aspectAccuracy * 220) + (edgeSupport * 90) + (longSide * 0.4) - centerOffsetPenalty;
 
-            if (score > bestScore) {
-              bestScore = score;
-              const vertices = cv.RotatedRect.points(rotRect);
-              bestBox = {
-                points: vertices.map(pt => ({ x: pt.x + roiX1, y: pt.y + roiY1 })),
-                longSidePx: longSide,
-                shortSidePx: shortSide
-              };
+              if (score > bestScore) {
+                bestScore = score;
+                const vertices = cv.RotatedRect.points(rotRect);
+                bestBox = {
+                  points: vertices.map(pt => ({ x: pt.x + roiX1, y: pt.y + roiY1 })),
+                  longSidePx: longSide,
+                  shortSidePx: shortSide
+                };
+              }
+              cnt.delete();
             }
-            cnt.delete();
+            contours.delete();
+            hierarchy.delete();
+          };
+
+          const thresholdPairs = [[18, 60], [30, 95], [45, 130]];
+          for (const [lowT, highT] of thresholdPairs) {
+            const edges = new cv.Mat();
+            const closed = new cv.Mat();
+            cv.Canny(blurred, edges, lowT, highT);
+            cv.morphologyEx(edges, closed, cv.MORPH_CLOSE, closeKernel);
+            scanContours(closed);
+            edges.delete();
+            closed.delete();
           }
-          contours.delete();
-          hierarchy.delete();
-        };
 
-        const thresholdPairs = [[18, 60], [30, 95], [45, 130]];
-        for (const [lowT, highT] of thresholdPairs) {
-          const edges = new cv.Mat();
-          const closed = new cv.Mat();
-          cv.Canny(blurred, edges, lowT, highT);
-          cv.morphologyEx(edges, closed, cv.MORPH_CLOSE, closeKernel);
-          scanContours(closed);
-          edges.delete();
-          closed.delete();
+          if (!bestBox) {
+            const adapt = new cv.Mat();
+            const adaptClosed = new cv.Mat();
+            cv.adaptiveThreshold(blurred, adapt, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, 21, 4);
+            cv.morphologyEx(adapt, adaptClosed, cv.MORPH_CLOSE, closeKernel);
+            scanContours(adaptClosed);
+            adapt.delete();
+            adaptClosed.delete();
+          }
+
+          src.delete(); roi.delete(); gray.delete(); enhanced.delete(); blurred.delete();
+          closeKernel.delete();
+        } catch (cvErr) {
+          console.warn("OpenCV fallback triggered:", cvErr);
         }
-
-        if (!bestBox) {
-          const adapt = new cv.Mat();
-          const adaptClosed = new cv.Mat();
-          cv.adaptiveThreshold(blurred, adapt, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, 21, 4);
-          cv.morphologyEx(adapt, adaptClosed, cv.MORPH_CLOSE, closeKernel);
-          scanContours(adaptClosed);
-          adapt.delete();
-          adaptClosed.delete();
-        }
-
-        src.delete(); roi.delete(); gray.delete(); enhanced.delete(); blurred.delete();
-        closeKernel.delete();
       }
 
-      // Finger-safe fallback: if fingers pinching the top edge broke the top contour, locate the left/right card sides & bottom edge
+      // Finger-safe fallback: locate left/right card sides & bottom edge directly in JS
       if (!bestBox) {
         const ctx = fullCanvas.getContext('2d');
         const imgData = ctx.getImageData(roiX1, roiY1, roiW, roiH).data;
@@ -526,7 +528,7 @@
       const cardBox = detectRotatedCard(fullCanvas, w, h, landmarks);
 
       if (!cardBox) {
-        alert("Could not clearly detect the card edges. Hold the card flat against your forehead above your eyebrows without covering its sides, then try again.");
+        alert("Could not clearly detect the card edges. Hold the card flat against your forehead above your eyebrows without covering its sides, then click Capture again.");
         return false;
       }
 
@@ -554,13 +556,11 @@
       canvasCtx.stroke();
       canvasCtx.restore();
 
-      // Enforce true 1.5858 physical card aspect ratio + backlight glare floor so clipped edges never inflate head width
       const aspectLockedLongPx = Math.max(cardBox.longSidePx, cardBox.shortSidePx * CARD_ASPECT);
       const effectiveLongPx = Math.max(aspectLockedLongPx, facePixelWidth * 0.675);
       const scaleFrontal = effectiveLongPx / CARD_LONG_EDGE_MM;
       const rawMm = facePixelWidth / scaleFrontal;
 
-      // Device-aware & distance-compensated perspective factor keeps head width accurate across 40–60 cm on both PC and mobile
       const estDist = smoothEstDistCm || 50;
       const parallaxFactor = isMobileDevice
         ? Math.max(1.04, Math.min(1.095, 1.095 - (estDist - 40) * 0.0025))
@@ -579,7 +579,7 @@
       }
       mmSubtext.innerText = `Measured Head Width: ${trueWidthMm.toFixed(1)} mm`;
 
-      // Calibrated 4-shape classifier with chin-taper guard for Square vs Oval
+      // Calibrated 4-shape classifier
       const p10 = landmarks[10], p152 = landmarks[152];
       const p234 = landmarks[234], p454 = landmarks[454];
       const p58 = landmarks[58], p288 = landmarks[288];
@@ -693,9 +693,7 @@
         canvasCtx.strokeRect(boxX, boxY, guideW, guideH);
         canvasCtx.setLineDash([]);
 
-        if (posture.isValid && cvReady) {
-          canCaptureNow = true;
-
+        if (posture.isValid) {
           statusPill.className = "bg-emerald-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
           statusIcon.innerText = "✅";
           statusText.innerText = "Aligned! Hold card flat & click Capture";
@@ -704,8 +702,6 @@
           captureBtn.innerHTML = "<span>📸 Capture Photo</span>";
           captureBtn.className = "w-full py-3.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-base rounded-2xl shadow-lg transition-all duration-200 flex items-center justify-center space-x-2 cursor-pointer";
         } else {
-          canCaptureNow = false;
-
           if (posture.isTooClose) {
             statusPill.className = "bg-rose-500 text-white font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
             statusIcon.innerText = "🚫";
@@ -730,10 +726,6 @@
             statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
             statusIcon.innerText = "⚖️";
             statusText.innerText = "Head tilted — keep eyes level";
-          } else {
-            statusPill.className = "bg-sky-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
-            statusIcon.innerText = "⏳";
-            statusText.innerText = "Loading card detector...";
           }
 
           captureBtn.disabled = true;
@@ -742,9 +734,9 @@
         }
       } else {
         currentLandmarks = null;
-        canCaptureNow = false;
         captureBtn.disabled = true;
         captureBtn.innerHTML = "<span>🔒 Center your face in camera</span>";
+        captureBtn.className = "w-full py-3.5 bg-slate-800 text-slate-400 border border-slate-700 font-bold text-sm rounded-2xl transition-all duration-200 flex items-center justify-center space-x-2 cursor-not-allowed";
         statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
         statusIcon.innerText = "⚠️";
         statusText.innerText = "Center your face in camera";
