@@ -187,6 +187,7 @@
     let isCaptured = false;
     let currentLandmarks = null;
     let cameraStarted = false;
+    let captureWarningUntil = 0;
 
     // Smoothed posture state
     let smoothNormFaceRatio = null;
@@ -244,6 +245,13 @@
       }
     };
 
+    function showInlineWarning(msg) {
+      captureWarningUntil = performance.now() + 2600;
+      statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
+      statusIcon.innerText = "💳";
+      statusText.innerText = msg;
+    }
+
     function triggerCapture() {
       if (isCaptured || !currentLandmarks) return;
       try {
@@ -256,7 +264,7 @@
         }
       } catch (err) {
         console.error("Capture analysis error:", err);
-        alert("Analysis retry needed — hold the card flat on your forehead and try again.");
+        showInlineWarning("Hold card flat above eyebrows & click Capture again");
       }
     }
 
@@ -266,6 +274,7 @@
         triggerCapture();
       } else {
         isCaptured = false;
+        captureWarningUntil = 0;
         resultsContainer.classList.add('hidden');
       }
     });
@@ -355,10 +364,11 @@
       const faceH = Math.hypot((pChin.x - pNose.x) * w, (pChin.y - pNose.y) * h) * 1.55;
       const centerX = ((p127.x + p356.x) / 2) * w;
 
-      const roiX1 = Math.max(0, Math.round(centerX - faceW * 0.70));
-      const roiX2 = Math.min(w, Math.round(centerX + faceW * 0.70));
-      const roiY2 = Math.max(20, Math.round(browY - faceH * 0.01));
-      const roiY1 = Math.max(0, Math.round(browY - faceH * 0.75));
+      // Expanded forehead ROI so cards resting slightly above or right across the brow line are never clipped
+      const roiX1 = Math.max(0, Math.round(centerX - faceW * 0.75));
+      const roiX2 = Math.min(w, Math.round(centerX + faceW * 0.75));
+      const roiY2 = Math.min(h, Math.round(browY + faceH * 0.06));
+      const roiY1 = Math.max(0, Math.round(browY - faceH * 0.90));
 
       const roiW = roiX2 - roiX1;
       const roiH = roiY2 - roiY1;
@@ -396,19 +406,19 @@
               const longSide = Math.max(rw, rh);
               const shortSide = Math.min(rw, rh);
 
-              if (shortSide <= 12) { cnt.delete(); continue; }
-              if (longSide < faceW * 0.45 || longSide > faceW * 0.78) { cnt.delete(); continue; }
-              if (shortSide < faceW * 0.25 || shortSide > faceW * 0.52) { cnt.delete(); continue; }
+              if (shortSide <= 10) { cnt.delete(); continue; }
+              if (longSide < faceW * 0.44 || longSide > faceW * 0.80) { cnt.delete(); continue; }
+              if (shortSide < faceW * 0.22 || shortSide > faceW * 0.54) { cnt.delete(); continue; }
 
               const aspect = longSide / shortSide;
-              if (aspect < 1.25 || aspect > 1.95) { cnt.delete(); continue; }
+              if (aspect < 1.20 || aspect > 2.15) { cnt.delete(); continue; }
 
               const arcLen = cv.arcLength(cnt, true);
               const boxPerim = 2 * (rw + rh);
               const edgeSupport = Math.min(1.5, arcLen / (boxPerim || 1));
-              if (edgeSupport < 0.42) { cnt.delete(); continue; }
+              if (edgeSupport < 0.30) { cnt.delete(); continue; }
 
-              const aspectAccuracy = 1 - Math.min(1, Math.abs(aspect - CARD_ASPECT) / 0.45);
+              const aspectAccuracy = 1 - Math.min(1, Math.abs(aspect - CARD_ASPECT) / 0.60);
               const centerOffsetPenalty = Math.abs(rotRect.center.x - roiW / 2) * 0.25;
               const score = (aspectAccuracy * 220) + (edgeSupport * 90) + (longSide * 0.4) - centerOffsetPenalty;
 
@@ -427,7 +437,7 @@
             hierarchy.delete();
           };
 
-          const thresholdPairs = [[18, 60], [30, 95], [45, 130]];
+          const thresholdPairs = [[12, 42], [22, 72], [35, 105]];
           for (const [lowT, highT] of thresholdPairs) {
             const edges = new cv.Mat();
             const closed = new cv.Mat();
@@ -441,7 +451,7 @@
           if (!bestBox) {
             const adapt = new cv.Mat();
             const adaptClosed = new cv.Mat();
-            cv.adaptiveThreshold(blurred, adapt, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, 21, 4);
+            cv.adaptiveThreshold(blurred, adapt, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, 15, 3);
             cv.morphologyEx(adapt, adaptClosed, cv.MORPH_CLOSE, closeKernel);
             scanContours(adaptClosed);
             adapt.delete();
@@ -465,43 +475,67 @@
           grayArr[i] = 0.299 * imgData[idx] + 0.587 * imgData[idx + 1] + 0.114 * imgData[idx + 2];
         }
 
-        const scanY1 = Math.floor(roiH * 0.42);
+        const scanY1 = Math.floor(roiH * 0.25);
         const scanY2 = roiH - 2;
         const vertProfile = new Float32Array(roiW);
         for (let y = scanY1; y < scanY2; y++) {
           for (let x = 2; x < roiW - 2; x++) {
             const gx = Math.abs(grayArr[y * roiW + (x + 1)] - grayArr[y * roiW + (x - 1)]);
-            if (gx > 12) vertProfile[x] += gx;
+            if (gx > 6) vertProfile[x] += gx;
           }
         }
 
-        let leftX = -1, maxL = 0;
-        let rightX = -1, maxR = 0;
-        const midX = Math.floor(roiW / 2);
-        for (let x = Math.floor(roiW * 0.08); x < midX - Math.floor(faceW * 0.18); x++) {
-          if (vertProfile[x] > maxL) { maxL = vertProfile[x]; leftX = x; }
-        }
-        for (let x = midX + Math.floor(faceW * 0.18); x < Math.floor(roiW * 0.92); x++) {
-          if (vertProfile[x] > maxR) { maxR = vertProfile[x]; rightX = x; }
+        const peaks = [];
+        for (let x = 4; x < roiW - 4; x++) {
+          if (vertProfile[x] > (scanY2 - scanY1) * 1.8 &&
+              vertProfile[x] >= vertProfile[x - 1] &&
+              vertProfile[x] >= vertProfile[x + 1]) {
+            peaks.push({ x, score: vertProfile[x] });
+          }
         }
 
-        if (leftX !== -1 && rightX !== -1) {
-          const span = rightX - leftX;
-          if (span >= faceW * 0.45 && span <= faceW * 0.78) {
-            const hSpan = Math.round(span / CARD_ASPECT);
-            const bottomY = roiH - 4;
-            const topY = Math.max(0, bottomY - hSpan);
-            bestBox = {
-              points: [
-                { x: roiX1 + leftX, y: roiY1 + topY },
-                { x: roiX1 + rightX, y: roiY1 + topY },
-                { x: roiX1 + rightX, y: roiY1 + bottomY },
-                { x: roiX1 + leftX, y: roiY1 + bottomY }
-              ],
-              longSidePx: span,
-              shortSidePx: hSpan
-            };
+        let bestSpan = null;
+        let bestSpanScore = -1;
+        for (let i = 0; i < peaks.length; i++) {
+          for (let j = i + 1; j < peaks.length; j++) {
+            const span = peaks[j].x - peaks[i].x;
+            if (span < faceW * 0.44 || span > faceW * 0.80) continue;
+            const pairMid = (peaks[i].x + peaks[j].x) / 2;
+            const centerPenalty = Math.abs(pairMid - roiW / 2) * 0.35;
+            const s = peaks[i].score + peaks[j].score - centerPenalty;
+            if (s > bestSpanScore) {
+              bestSpanScore = s;
+              bestSpan = { leftX: peaks[i].x, rightX: peaks[j].x, span };
+            }
           }
+        }
+
+        if (bestSpan) {
+          let bottomY = roiH - 4;
+          let maxHoriz = 0;
+          for (let y = Math.floor(roiH * 0.55); y < roiH - 2; y++) {
+            let rowGrad = 0;
+            for (let x = bestSpan.leftX + 3; x < bestSpan.rightX - 3; x++) {
+              rowGrad += Math.abs(grayArr[(y + 1) * roiW + x] - grayArr[(y - 1) * roiW + x]);
+            }
+            if (rowGrad > maxHoriz) {
+              maxHoriz = rowGrad;
+              bottomY = y;
+            }
+          }
+
+          const hSpan = Math.round(bestSpan.span / CARD_ASPECT);
+          const topY = Math.max(0, bottomY - hSpan);
+          bestBox = {
+            points: [
+              { x: roiX1 + bestSpan.leftX, y: roiY1 + topY },
+              { x: roiX1 + bestSpan.rightX, y: roiY1 + topY },
+              { x: roiX1 + bestSpan.rightX, y: roiY1 + bottomY },
+              { x: roiX1 + bestSpan.leftX, y: roiY1 + bottomY }
+            ],
+            longSidePx: bestSpan.span,
+            shortSidePx: hSpan
+          };
         }
       }
 
@@ -528,7 +562,7 @@
       const cardBox = detectRotatedCard(fullCanvas, w, h, landmarks);
 
       if (!cardBox) {
-        alert("Could not clearly detect the card edges. Hold the card flat against your forehead above your eyebrows without covering its sides, then click Capture again.");
+        showInlineWarning("Card edges unclear — hold card flat above eyebrows & click Capture again");
         return false;
       }
 
@@ -694,9 +728,11 @@
         canvasCtx.setLineDash([]);
 
         if (posture.isValid) {
-          statusPill.className = "bg-emerald-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
-          statusIcon.innerText = "✅";
-          statusText.innerText = "Aligned! Hold card flat & click Capture";
+          if (performance.now() > captureWarningUntil) {
+            statusPill.className = "bg-emerald-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
+            statusIcon.innerText = "✅";
+            statusText.innerText = "Aligned! Hold card flat & click Capture";
+          }
 
           captureBtn.disabled = false;
           captureBtn.innerHTML = "<span>📸 Capture Photo</span>";
