@@ -101,8 +101,18 @@
     <div class="relative w-full aspect-[4/3] bg-slate-950 rounded-2xl overflow-hidden shadow-inner border border-slate-800 flex items-center justify-center">
       <video id="webcam" class="hidden" playsinline></video>
       <canvas id="output_canvas" class="w-full h-full object-cover -scale-x-100"></canvas>
+
+      <!-- On-Screen Countdown Overlay -->
+      <div id="countdownOverlay" class="hidden absolute inset-0 bg-slate-950/45 backdrop-blur-[1px] flex flex-col items-center justify-center pointer-events-none select-none z-10">
+        <div class="w-24 h-24 rounded-full bg-slate-900/90 border-4 border-sky-400 shadow-2xl flex items-center justify-center">
+          <span id="countdownNumber" class="text-5xl font-black text-white">3</span>
+        </div>
+        <div class="mt-3 px-4 py-1.5 rounded-full bg-slate-900/90 border border-slate-700 text-xs md:text-sm font-bold text-sky-300 shadow-lg">
+          Hold still & keep card flat...
+        </div>
+      </div>
       
-      <div id="loading" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/90 text-sky-400 font-medium text-base p-6 text-center">
+      <div id="loading" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/90 text-sky-400 font-medium text-base p-6 text-center z-20">
         <span>Initializing camera & computer vision...</span>
       </div>
     </div>
@@ -163,6 +173,8 @@
     const canvasElement = document.getElementById('output_canvas');
     const canvasCtx = canvasElement.getContext('2d');
     const loadingDiv = document.getElementById('loading');
+    const countdownOverlay = document.getElementById('countdownOverlay');
+    const countdownNumber = document.getElementById('countdownNumber');
     
     const statusPill = document.getElementById('statusPill');
     const statusIcon = document.getElementById('statusIcon');
@@ -185,6 +197,10 @@
     const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
     let isCaptured = false;
+    let isCountingDown = false;
+    let countdownTimer = null;
+    let burstFramesRemaining = 0;
+
     let currentLandmarks = null;
     let lastValidLandmarks = null;
     let validGraceUntil = 0;
@@ -248,32 +264,64 @@
     };
 
     function showInlineWarning(msg) {
-      captureWarningUntil = performance.now() + 2600;
+      captureWarningUntil = performance.now() + 2800;
       statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
       statusIcon.innerText = "💳";
       statusText.innerText = msg;
     }
 
-    function triggerCapture() {
-      const landmarksToUse = currentLandmarks || lastValidLandmarks;
-      if (isCaptured || !landmarksToUse) return;
-      try {
-        const success = runRotatedCardAnalysis(landmarksToUse);
-        if (success) {
-          isCaptured = true;
-          captureBtn.disabled = false;
-          captureBtn.innerHTML = "<span>🔄 Retake Photo</span>";
-          captureBtn.className = "w-full py-3.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-extrabold text-base rounded-2xl shadow-lg transition-all duration-200 flex items-center justify-center space-x-2 border border-slate-700 cursor-pointer";
-        }
-      } catch (err) {
-        console.error("Capture analysis error:", err);
-        showInlineWarning("Hold card flat above eyebrows & click Capture again");
+    function cancelCountdown() {
+      if (countdownTimer) {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
       }
+      isCountingDown = false;
+      burstFramesRemaining = 0;
+      countdownOverlay.classList.add('hidden');
+    }
+
+    function startCaptureCountdown() {
+      const landmarksToUse = currentLandmarks || lastValidLandmarks;
+      if (isCaptured || isCountingDown || !landmarksToUse) return;
+
+      isCountingDown = true;
+      let secondsLeft = 3;
+
+      countdownNumber.innerText = secondsLeft;
+      countdownOverlay.classList.remove('hidden');
+
+      statusPill.className = "bg-sky-400 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
+      statusIcon.innerText = "⏱️";
+      statusText.innerText = `Hold still... capturing in ${secondsLeft}s`;
+
+      captureBtn.disabled = false;
+      captureBtn.innerHTML = `<span>✖ Cancel Countdown (${secondsLeft}s)</span>`;
+      captureBtn.className = "w-full py-3.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-base rounded-2xl shadow-lg transition-all duration-200 flex items-center justify-center space-x-2 cursor-pointer";
+
+      countdownTimer = setInterval(() => {
+        secondsLeft -= 1;
+        if (secondsLeft > 0) {
+          countdownNumber.innerText = secondsLeft;
+          statusText.innerText = `Hold still... capturing in ${secondsLeft}s`;
+          captureBtn.innerHTML = `<span>✖ Cancel Countdown (${secondsLeft}s)</span>`;
+        } else {
+          clearInterval(countdownTimer);
+          countdownTimer = null;
+          isCountingDown = false;
+          countdownOverlay.classList.add('hidden');
+          // Scan up to 6 consecutive frames so the sharpest frame locks reliably
+          burstFramesRemaining = 6;
+        }
+      }, 1000);
     }
 
     captureBtn.addEventListener('click', () => {
+      if (isCountingDown) {
+        cancelCountdown();
+        return;
+      }
       if (!isCaptured) {
-        triggerCapture();
+        startCaptureCountdown();
       } else {
         isCaptured = false;
         captureWarningUntil = 0;
@@ -330,7 +378,7 @@
       const estDistanceCm = Math.round(focalConstant / smoothNormFaceRatio);
       smoothEstDistCm = estDistanceCm;
 
-      // Enforce 40–60 cm physical distance & level chin posture (with natural click tolerance)
+      // Enforce 40–60 cm physical distance & level chin posture
       const isTooClose = estDistanceCm < 40;
       const isTooFar = estDistanceCm > 60;
       const isChinUp = smoothPitch > 0.16;
@@ -562,11 +610,7 @@
       const facePixelWidth = smoothFacePixelW || Math.hypot(pt356.x - pt127.x, pt356.y - pt127.y);
 
       const cardBox = detectRotatedCard(fullCanvas, w, h, landmarks);
-
-      if (!cardBox) {
-        showInlineWarning("Card edges unclear — hold card flat above eyebrows & click Capture again");
-        return false;
-      }
+      if (!cardBox) return false;
 
       canvasCtx.save();
       canvasCtx.clearRect(0, 0, w, h);
@@ -598,7 +642,6 @@
       const scaleFrontal = effectiveLongPx / CARD_LONG_EDGE_MM;
       const rawMm = facePixelWidth / scaleFrontal;
 
-      // Balanced perspective correction across 40–60 cm (~1.065–1.085 on PC, ~1.045–1.075 on mobile)
       const estDist = smoothEstDistCm || 50;
       const parallaxFactor = isMobileDevice
         ? Math.max(1.035, Math.min(1.075, 1.075 - (estDist - 40) * 0.0020))
@@ -715,6 +758,29 @@
 
         distanceBadge.innerText = `Est. Distance: ~${posture.estDistanceCm} cm`;
 
+        // If countdown just finished, attempt multi-frame burst capture immediately
+        if (burstFramesRemaining > 0) {
+          burstFramesRemaining -= 1;
+          try {
+            const success = runRotatedCardAnalysis(currentLandmarks);
+            if (success) {
+              burstFramesRemaining = 0;
+              isCaptured = true;
+              captureBtn.disabled = false;
+              captureBtn.innerHTML = "<span>🔄 Retake Photo</span>";
+              captureBtn.className = "w-full py-3.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-extrabold text-base rounded-2xl shadow-lg transition-all duration-200 flex items-center justify-center space-x-2 border border-slate-700 cursor-pointer";
+              canvasCtx.restore();
+              return;
+            }
+          } catch (err) {
+            console.warn("Burst frame retry:", err);
+          }
+
+          if (burstFramesRemaining === 0) {
+            showInlineWarning("Card edges unclear — hold card flat above eyebrows & try again");
+          }
+        }
+
         const p127 = currentLandmarks[127];
         const p356 = currentLandmarks[356];
         const pBrowL = currentLandmarks[105];
@@ -728,7 +794,7 @@
 
         if (posture.isValid) {
           lastValidLandmarks = currentLandmarks;
-          validGraceUntil = now + 650; // Keeps Capture clickable for 650 ms so mouse/tap movement never cancels a click
+          validGraceUntil = now + 750;
         }
 
         const isCaptureReady = posture.isValid || now < validGraceUntil;
@@ -739,49 +805,52 @@
         canvasCtx.strokeRect(boxX, boxY, guideW, guideH);
         canvasCtx.setLineDash([]);
 
-        if (isCaptureReady) {
-          if (now > captureWarningUntil) {
-            statusPill.className = "bg-emerald-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
-            statusIcon.innerText = "✅";
-            statusText.innerText = "Aligned! Hold card flat & click Capture";
-          }
+        if (!isCountingDown) {
+          if (isCaptureReady) {
+            if (now > captureWarningUntil) {
+              statusPill.className = "bg-emerald-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
+              statusIcon.innerText = "✅";
+              statusText.innerText = "Aligned! Click Capture for 3s countdown";
+            }
 
-          captureBtn.disabled = false;
-          captureBtn.innerHTML = "<span>📸 Capture Photo</span>";
-          captureBtn.className = "w-full py-3.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-base rounded-2xl shadow-lg transition-all duration-200 flex items-center justify-center space-x-2 cursor-pointer";
-        } else {
-          if (posture.isTooClose) {
-            statusPill.className = "bg-rose-500 text-white font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
-            statusIcon.innerText = "🚫";
-            statusText.innerText = "Too close! Move back to 40–60 cm";
-          } else if (posture.isTooFar) {
-            statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
-            statusIcon.innerText = "↔️";
-            statusText.innerText = "Too far — move closer (40–60 cm)";
-          } else if (posture.isChinUp) {
-            statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
-            statusIcon.innerText = "⬇️";
-            statusText.innerText = "Chin too high — lower chin level";
-          } else if (posture.isChinDown) {
-            statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
-            statusIcon.innerText = "⬆️";
-            statusText.innerText = "Chin too low — lift chin level";
-          } else if (posture.isTurned) {
-            statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
-            statusIcon.innerText = "👀";
-            statusText.innerText = "Face turned — look straight ahead";
-          } else if (posture.isTilted) {
-            statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
-            statusIcon.innerText = "⚖️";
-            statusText.innerText = "Head tilted — keep eyes level";
-          }
+            captureBtn.disabled = false;
+            captureBtn.innerHTML = "<span>📸 Capture Photo (3s Timer)</span>";
+            captureBtn.className = "w-full py-3.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-base rounded-2xl shadow-lg transition-all duration-200 flex items-center justify-center space-x-2 cursor-pointer";
+          } else {
+            if (posture.isTooClose) {
+              statusPill.className = "bg-rose-500 text-white font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
+              statusIcon.innerText = "🚫";
+              statusText.innerText = "Too close! Move back to 40–60 cm";
+            } else if (posture.isTooFar) {
+              statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
+              statusIcon.innerText = "↔️";
+              statusText.innerText = "Too far — move closer (40–60 cm)";
+            } else if (posture.isChinUp) {
+              statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
+              statusIcon.innerText = "⬇️";
+              statusText.innerText = "Chin too high — lower chin level";
+            } else if (posture.isChinDown) {
+              statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
+              statusIcon.innerText = "⬆️";
+              statusText.innerText = "Chin too low — lift chin level";
+            } else if (posture.isTurned) {
+              statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
+              statusIcon.innerText = "👀";
+              statusText.innerText = "Face turned — look straight ahead";
+            } else if (posture.isTilted) {
+              statusPill.className = "bg-amber-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
+              statusIcon.innerText = "⚖️";
+              statusText.innerText = "Head tilted — keep eyes level";
+            }
 
-          captureBtn.disabled = true;
-          captureBtn.innerHTML = `<span>🔒 ${statusText.innerText}</span>`;
-          captureBtn.className = "w-full py-3.5 bg-slate-800 text-slate-400 border border-slate-700 font-bold text-sm rounded-2xl transition-all duration-200 flex items-center justify-center space-x-2 cursor-not-allowed";
+            captureBtn.disabled = true;
+            captureBtn.innerHTML = `<span>🔒 ${statusText.innerText}</span>`;
+            captureBtn.className = "w-full py-3.5 bg-slate-800 text-slate-400 border border-slate-700 font-bold text-sm rounded-2xl transition-all duration-200 flex items-center justify-center space-x-2 cursor-not-allowed";
+          }
         }
       } else {
         currentLandmarks = null;
+        if (isCountingDown) cancelCountdown();
         captureBtn.disabled = true;
         captureBtn.innerHTML = "<span>🔒 Center your face in camera</span>";
         captureBtn.className = "w-full py-3.5 bg-slate-800 text-slate-400 border border-slate-700 font-bold text-sm rounded-2xl transition-all duration-200 flex items-center justify-center space-x-2 cursor-not-allowed";
