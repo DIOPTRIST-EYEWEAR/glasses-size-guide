@@ -24,7 +24,7 @@
     <!-- Preparation Checklist -->
     <div class="bg-slate-950 p-5 rounded-2xl border border-slate-800 space-y-3.5">
       <div class="text-xs font-bold uppercase tracking-wider text-amber-400">Quick Preparation Checklist</div>
-      
+
       <div class="flex items-start space-x-3">
         <span class="text-lg leading-none mt-0.5">💇‍♀️</span>
         <div>
@@ -54,7 +54,7 @@
     <div class="bg-slate-950/70 p-4 rounded-2xl border border-slate-800/80 space-y-3">
       <div class="flex items-start space-x-2.5 text-xs text-slate-300 leading-relaxed">
         <span class="text-emerald-400 text-sm mt-0.5">🔒</span>
-        <p><strong class="text-slate-100">100% On-Device Privacy:</strong> Your camera feed is processed locally in your browser. No photos, video, or biometric measurements are uploaded or stored on any server.</p>
+        <p id="privacyNoticeText"><strong class="text-slate-100">100% On-Device Privacy:</strong> Your camera feed is processed locally in your browser. No photos, video, or biometric measurements are uploaded or stored on any server.</p>
       </div>
 
       <label class="flex items-start space-x-3 pt-1 cursor-pointer select-none">
@@ -72,11 +72,14 @@
 
   <!-- Main Scanner App (Hidden until user consents) -->
   <div id="scannerApp" class="hidden max-w-xl w-full bg-slate-900 rounded-3xl p-6 shadow-2xl border border-slate-800 space-y-4">
-    
+
     <!-- Header -->
     <div class="text-center space-y-1">
       <h1 class="text-2xl font-bold text-white">Find Your Glasses Size</h1>
       <p class="text-slate-400 text-sm">Tie hair back, remove glasses, & hold a card flat on your forehead (40–60 cm away)</p>
+      <div id="orderContextBanner" class="hidden inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30">
+        Order Proof Mode
+      </div>
     </div>
 
     <!-- Compact Preparation Reminder Strip -->
@@ -111,7 +114,7 @@
           Hold still & keep card flat...
         </div>
       </div>
-      
+
       <div id="loading" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/90 text-sky-400 font-medium text-base p-6 text-center z-20">
         <span>Initializing camera & computer vision...</span>
       </div>
@@ -126,7 +129,7 @@
 
     <!-- Result Card & Recommendations -->
     <div id="resultsContainer" class="space-y-4 hidden">
-      
+
       <!-- Size & Measurements -->
       <div class="bg-slate-950 p-5 rounded-2xl border border-slate-800 text-center space-y-1">
         <span class="text-xs uppercase tracking-widest text-slate-400 font-semibold">Your Size Recommendation</span>
@@ -147,7 +150,7 @@
           <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
           <span class="text-xs font-bold uppercase tracking-wider text-emerald-400">Website Style Guide Match</span>
         </div>
-        
+
         <div class="space-y-1">
           <span class="text-xs text-slate-400 uppercase tracking-wide">Recommended Styles:</span>
           <h3 id="bestChoiceTitle" class="text-lg font-bold text-slate-100">--</h3>
@@ -159,15 +162,34 @@
         </div>
       </div>
 
+      <!-- Order Proof Save Panel (Only shown in head_width order-proof mode) -->
+      <div id="saveProofSection" class="hidden bg-slate-950 p-5 rounded-2xl border border-sky-500/30 space-y-3">
+        <button id="saveProofBtn" type="button" class="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-base rounded-2xl shadow-lg transition-all duration-200 cursor-pointer">
+          Save Measurement to Order
+        </button>
+        <p id="saveProofStatus" class="text-xs text-slate-300 text-center hidden"></p>
+      </div>
+
     </div>
 
   </div>
 
   <script>
+    // Replace with your real WordPress domain before deploying
+    const WP_API_BASE = 'https://YOUR-WORDPRESS-DOMAIN/wp-json/pd-storage/v1';
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const accessToken = (urlParams.get('access_token') || '').trim();
+    const orderId = (urlParams.get('order_id') || '').trim();
+    const scanMode = (urlParams.get('mode') || '').trim();
+    const isOrderProofMode = scanMode === 'head_width' && /^[a-f0-9-]{36}$/i.test(accessToken);
+
     const consentScreen = document.getElementById('consentScreen');
     const consentCheckbox = document.getElementById('consentCheckbox');
     const startScannerBtn = document.getElementById('startScannerBtn');
     const scannerApp = document.getElementById('scannerApp');
+    const privacyNoticeText = document.getElementById('privacyNoticeText');
+    const orderContextBanner = document.getElementById('orderContextBanner');
 
     const videoElement = document.getElementById('webcam');
     const canvasElement = document.getElementById('output_canvas');
@@ -175,7 +197,7 @@
     const loadingDiv = document.getElementById('loading');
     const countdownOverlay = document.getElementById('countdownOverlay');
     const countdownNumber = document.getElementById('countdownNumber');
-    
+
     const statusPill = document.getElementById('statusPill');
     const statusIcon = document.getElementById('statusIcon');
     const statusText = document.getElementById('statusText');
@@ -190,6 +212,18 @@
     const bestChoiceTitle = document.getElementById('bestChoiceTitle');
     const whyItWorksText = document.getElementById('whyItWorksText');
 
+    const saveProofSection = document.getElementById('saveProofSection');
+    const saveProofBtn = document.getElementById('saveProofBtn');
+    const saveProofStatus = document.getElementById('saveProofStatus');
+
+    if (isOrderProofMode) {
+      orderContextBanner.textContent = orderId
+        ? `Order #${orderId} — Head-Width Proof`
+        : 'Order Proof Mode';
+      orderContextBanner.classList.remove('hidden');
+      privacyNoticeText.innerHTML = '<strong class="text-slate-100">Order Verification Mode:</strong> Live tracking runs in your browser. When you click <em>Save Measurement to Order</em>, your snapshot and head-width measurements are uploaded to attach to your order and expire this one-time link.';
+    }
+
     const CARD_LONG_EDGE_MM = 85.60;
     const CARD_SHORT_EDGE_MM = 53.98;
     const CARD_ASPECT = CARD_LONG_EDGE_MM / CARD_SHORT_EDGE_MM; // 1.5858
@@ -197,6 +231,10 @@
     const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
     let isCaptured = false;
+    let isProofSaved = false;
+    let latestMeasurement = null;
+    let latestSnapshotJpeg = null;
+
     let isCountingDown = false;
     let countdownTimer = null;
     let burstFramesRemaining = 0;
@@ -218,6 +256,73 @@
     function isOpenCvReady() {
       return typeof cv !== 'undefined' && typeof cv.Mat === 'function';
     }
+
+    function buildSnapshotJpeg() {
+      const exportCanvas = document.createElement('canvas');
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(canvasElement.width || 1, canvasElement.height || 1));
+      exportCanvas.width = Math.max(1, Math.round((canvasElement.width || 1280) * scale));
+      exportCanvas.height = Math.max(1, Math.round((canvasElement.height || 720) * scale));
+      const ectx = exportCanvas.getContext('2d');
+      ectx.drawImage(canvasElement, 0, 0, exportCanvas.width, exportCanvas.height);
+      return exportCanvas.toDataURL('image/jpeg', 0.85);
+    }
+
+    function setProofStatus(message, tone = 'info') {
+      saveProofStatus.classList.remove('hidden', 'text-emerald-400', 'text-rose-400', 'text-amber-400', 'text-slate-300');
+      if (tone === 'success') saveProofStatus.classList.add('text-emerald-400');
+      else if (tone === 'error') saveProofStatus.classList.add('text-rose-400');
+      else if (tone === 'warn') saveProofStatus.classList.add('text-amber-400');
+      else saveProofStatus.classList.add('text-slate-300');
+      saveProofStatus.textContent = message;
+    }
+
+    saveProofBtn.addEventListener('click', async () => {
+      if (!isOrderProofMode || isProofSaved || !latestMeasurement || !latestSnapshotJpeg) return;
+
+      saveProofBtn.disabled = true;
+      saveProofBtn.textContent = 'Saving to Order...';
+      setProofStatus('Uploading snapshot and head-width measurements...', 'info');
+
+      try {
+        const res = await fetch(`${WP_API_BASE}/head-width`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            access_token: accessToken,
+            measurement: latestMeasurement,
+            snapshot_jpeg: latestSnapshotJpeg
+          })
+        });
+
+        const data = await res.json().catch(() => ({}));
+
+        if (res.ok && data.success) {
+          isProofSaved = true;
+          saveProofBtn.textContent = 'Saved & Link Locked';
+          saveProofBtn.className = 'w-full py-3.5 bg-slate-800 text-emerald-400 border border-emerald-500/40 font-extrabold text-base rounded-2xl cursor-not-allowed';
+          captureBtn.disabled = true;
+          captureBtn.innerHTML = '<span>🔒 Measurement Saved to Order</span>';
+          captureBtn.className = 'w-full py-3.5 bg-slate-800 text-slate-400 border border-slate-700 font-bold text-sm rounded-2xl flex items-center justify-center space-x-2 cursor-not-allowed';
+          setProofStatus('Saved to your order. This one-time access link is now locked.', 'success');
+          return;
+        }
+
+        if (res.status === 410 || data.code === 'pd_access_link_expired') {
+          isProofSaved = true;
+          saveProofBtn.textContent = 'Link Already Used / Expired';
+          saveProofBtn.className = 'w-full py-3.5 bg-slate-800 text-amber-400 border border-amber-500/40 font-extrabold text-base rounded-2xl cursor-not-allowed';
+          setProofStatus(data.message || 'This access link has already been completed or expired.', 'warn');
+          return;
+        }
+
+        throw new Error(data.message || `Save failed (${res.status})`);
+      } catch (err) {
+        saveProofBtn.disabled = false;
+        saveProofBtn.textContent = 'Save Measurement to Order';
+        setProofStatus(err.message || 'Could not save measurement. Please try again.', 'error');
+      }
+    });
 
     // Consent gating before initializing camera
     consentCheckbox.addEventListener('change', () => {
@@ -282,7 +387,7 @@
 
     function startCaptureCountdown() {
       const landmarksToUse = currentLandmarks || lastValidLandmarks;
-      if (isCaptured || isCountingDown || !landmarksToUse) return;
+      if (isCaptured || isProofSaved || isCountingDown || !landmarksToUse) return;
 
       isCountingDown = true;
       let secondsLeft = 3;
@@ -316,6 +421,7 @@
     }
 
     captureBtn.addEventListener('click', () => {
+      if (isProofSaved) return;
       if (isCountingDown) {
         cancelCountdown();
         return;
@@ -324,9 +430,13 @@
         startCaptureCountdown();
       } else {
         isCaptured = false;
+        latestMeasurement = null;
+        latestSnapshotJpeg = null;
         captureWarningUntil = 0;
         validGraceUntil = 0;
         resultsContainer.classList.add('hidden');
+        saveProofSection.classList.add('hidden');
+        saveProofStatus.classList.add('hidden');
       }
     });
 
@@ -351,7 +461,6 @@
 
       const rawFacePixelWidth = Math.hypot((p356.x - p127.x) * w, (p356.y - p127.y) * h);
 
-      // Normalize by longest frame dimension so portrait phones (720x1280) and landscape PCs (1280x720) share the same scale
       const longFrameDim = Math.max(w, h);
       const rawNormFaceRatio = rawFacePixelWidth / longFrameDim;
 
@@ -373,12 +482,10 @@
       smoothYaw = smoothYaw * (1 - a) + rawYaw * a;
       smoothRoll = smoothRoll * (1 - a) + rawRoll * a;
 
-      // Calibrated focal constants: 9.4 on mobile and 9.2 on PC
       const focalConstant = isMobileDevice ? 9.4 : 9.2;
       const estDistanceCm = Math.round(focalConstant / smoothNormFaceRatio);
       smoothEstDistCm = estDistanceCm;
 
-      // Enforce 40–60 cm physical distance & level chin posture
       const isTooClose = estDistanceCm < 40;
       const isTooFar = estDistanceCm > 60;
       const isChinUp = smoothPitch > 0.16;
@@ -401,7 +508,6 @@
       };
     }
 
-    // Color-agnostic OpenCV contour detector + finger-safe edge fallback
     function detectRotatedCard(fullCanvas, w, h, landmarks) {
       const p127 = landmarks[127];
       const p356 = landmarks[356];
@@ -457,7 +563,6 @@
               const shortSide = Math.min(rw, rh);
 
               if (shortSide <= 10) { cnt.delete(); continue; }
-              // Allow card spans down to 0.46 * faceW (~186 mm head width) and up to 0.75 * faceW (~114 mm head width)
               if (longSide < faceW * 0.46 || longSide > faceW * 0.75) { cnt.delete(); continue; }
               if (shortSide < faceW * 0.24 || shortSide > faceW * 0.50) { cnt.delete(); continue; }
 
@@ -516,7 +621,6 @@
         }
       }
 
-      // Finger-safe fallback: locate left/right card sides & bottom edge directly in JS
       if (!bestBox) {
         const ctx = fullCanvas.getContext('2d');
         const imgData = ctx.getImageData(roiX1, roiY1, roiW, roiH).data;
@@ -636,7 +740,6 @@
       canvasCtx.stroke();
       canvasCtx.restore();
 
-      // Enforce true 1.5858 physical card aspect ratio; 0.46 floor allows wide heads up to ~186 mm without clamping
       const aspectLockedLongPx = Math.max(cardBox.longSidePx, cardBox.shortSidePx * CARD_ASPECT);
       const effectiveLongPx = Math.max(aspectLockedLongPx, facePixelWidth * 0.46);
       const scaleFrontal = effectiveLongPx / CARD_LONG_EDGE_MM;
@@ -648,19 +751,22 @@
         : Math.max(1.055, Math.min(1.095, 1.095 - (estDist - 40) * 0.0020));
       const trueWidthMm = rawMm * parallaxFactor;
 
+      let sizeTier = 'MEDIUM';
       if (trueWidthMm < 133.0) {
+        sizeTier = 'SMALL';
         sizeOutput.innerText = "SMALL";
         sizeOutput.className = "text-3xl font-extrabold text-blue-400";
       } else if (trueWidthMm < 140.0) {
+        sizeTier = 'MEDIUM';
         sizeOutput.innerText = "MEDIUM";
         sizeOutput.className = "text-3xl font-extrabold text-emerald-400";
       } else {
+        sizeTier = 'LARGE';
         sizeOutput.innerText = "LARGE";
         sizeOutput.className = "text-3xl font-extrabold text-purple-400";
       }
       mmSubtext.innerText = `Measured Head Width: ${trueWidthMm.toFixed(1)} mm`;
 
-      // Calibrated 4-shape classifier
       const p10 = landmarks[10], p152 = landmarks[152];
       const p234 = landmarks[234], p454 = landmarks[454];
       const p58 = landmarks[58], p288 = landmarks[288];
@@ -670,7 +776,7 @@
       const cheekWidth = Math.hypot((p454.x - p234.x) * w, (p454.y - p234.y) * h);
       const jawCornerWidth = Math.hypot((p288.x - p58.x) * w, (p288.y - p58.y) * h);
       const jawLowerWidth = Math.hypot((p397.x - p172.x) * w, (p397.y - p172.y) * h);
-      
+
       const midFaceHeight = Math.hypot((p152.x - p6.x) * w, (p152.y - p6.y) * h) * 1.50;
       const rawFaceHeight = Math.hypot((p152.x - p10.x) * w, (p152.y - p10.y) * h);
       const faceHeight = Math.max(rawFaceHeight, midFaceHeight);
@@ -691,19 +797,16 @@
         "Square Face Shape": 0
       };
 
-      // 1. Heart Face Shape: narrow lower chin AND tapered mid-jaw
       if (upperToJawRatio >= 1.27 && jawToCheekRatio <= 0.84) {
         scores["Heart Face Shape"] += 6;
         if (upperToJawRatio >= 1.32) scores["Heart Face Shape"] += 3;
       }
 
-      // 2. Square Face Shape: wide jaw corners (>= 0.89), sharp jaw angle (< 133.5°), AND broad flat lower jaw (upperToJawRatio <= 1.23)
       if (jawToCheekRatio >= 0.89 && jawAngleDeg < 133.5 && upperToJawRatio <= 1.23) {
         scores["Square Face Shape"] += 7;
         if (jawToCheekRatio >= 0.91) scores["Square Face Shape"] += 3;
       }
 
-      // 3. Vertical & Cheek Fullness: Round (short/full <= 1.18) vs Oval (balanced/tapered)
       if (aspectRatio <= 1.18 && jawAngleDeg >= 134 && jawToCheekRatio < 0.88) {
         scores["Round Face Shape"] += 7;
         if (aspectRatio <= 1.16) scores["Round Face Shape"] += 2;
@@ -727,7 +830,24 @@
       bestChoiceTitle.innerText = rec.best;
       whyItWorksText.innerText = rec.why;
 
+      latestMeasurement = {
+        head_width_mm: Number(trueWidthMm.toFixed(1)),
+        size_tier: sizeTier,
+        face_shape: winningShape,
+        est_distance_cm: estDist,
+        yaw: Number(smoothYaw.toFixed(3)),
+        pitch: Number(smoothPitch.toFixed(3)),
+        roll: Number(smoothRoll.toFixed(2))
+      };
+      latestSnapshotJpeg = buildSnapshotJpeg();
+
       resultsContainer.classList.remove('hidden');
+      if (isOrderProofMode && !isProofSaved) {
+        saveProofSection.classList.remove('hidden');
+        saveProofBtn.disabled = false;
+        saveProofBtn.textContent = 'Save Measurement to Order';
+      }
+
       statusPill.className = "bg-emerald-500 text-slate-950 font-bold px-4 py-1.5 rounded-full text-xs md:text-sm shadow-md flex items-center space-x-2";
       statusIcon.innerText = "✅";
       statusText.innerText = "Calibration Complete";
@@ -758,7 +878,6 @@
 
         distanceBadge.innerText = `Est. Distance: ~${posture.estDistanceCm} cm`;
 
-        // If countdown just finished, attempt multi-frame burst capture immediately
         if (burstFramesRemaining > 0) {
           burstFramesRemaining -= 1;
           try {
